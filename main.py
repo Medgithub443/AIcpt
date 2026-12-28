@@ -23,6 +23,12 @@ HERE = Path(__file__).resolve().parent
 ASSETS_DIR = HERE
 WHITE_XML = HERE / "white.xml"
 
+# Версия проекта — единственный источник: файл VERSION рядом с main.py
+try:
+    __version__ = (HERE / "VERSION").read_text(encoding="utf-8").strip()
+except OSError:
+    __version__ = "0.5-alfa"
+
 
 # ---------------------------- CLI -----------------------------------------
 
@@ -67,6 +73,9 @@ def cli_build(args: argparse.Namespace) -> int:
 def build_cli() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="AIcpt")
     ap.add_argument("--gui", action="store_true", help="Открыть GUI (по умолчанию)")
+    ap.add_argument("--version", action="version",
+                    version=f"AIcpt {__version__}",
+                    help="Показать версию и выйти")
     sub = ap.add_subparsers(dest="cmd")
 
     p1 = sub.add_parser("prompt", help="Собрать prompt_for_ai.txt из txt/pdf/docx")
@@ -98,7 +107,7 @@ def run_gui() -> int:
     class AIcptWindow(QtWidgets.QMainWindow):
         def __init__(self) -> None:
             super().__init__()
-            self.setWindowTitle("AIcpt 0.4.2-alfa — описание сети → Cisco Packet Tracer")
+            self.setWindowTitle(f"AIcpt {__version__} — описание сети → Cisco Packet Tracer")
             self.resize(1000, 720)
             self.session_dir: Path | None = None
             self.prompt_path: Path | None = None

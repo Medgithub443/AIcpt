@@ -137,14 +137,32 @@ Root element: <network>. Two children: <devices> and <links>.
       <record name="alias.example.com" type="CNAME" hostname="example.com"/>
     </dns>
 
-<modules> — declarative only (physical card insertion is not implemented).
-   If you need WIC modules (Serial cards, extra Ethernet), use
-   model="Router-PT" — it already has Serial2/0, Serial3/0, FastEthernet4/0,
-   FastEthernet5/0 ports available.
+<modules> — physical cards. Supported:
+   a) Swap first removable slot of a host (Laptop/PC/Server...):
+      <module model="wifi"/>      → wireless card (port Wireless0)
+      <module model="cellular"/>   → 3G/4G card (port Cellular0, empty TYPE)
+   b) Insert a WIC card into a router's empty slot (1841 and similar):
+      <module model="WIC-1ENET" slot="1"/> → adds port Ethernet0/1/0
+         (10 Mbps copper Ethernet — the real card used for Eth0/x/0 links)
+      <module model="WIC-2T" slot="0"/>     → adds Serial0/0/0, Serial0/0/1
+      <module model="HWIC-2T" slot="1"/>    → adds Serial0/1/0, Serial0/1/1
+      slot="0" = left bay, slot="1" = right bay; default = first empty.
+      Names follow the REAL PT naming: Ethernet0/{slot}/0, Serial0/{slot}/{k}.
 
 <link> — physical cable.
     from, to, from_port, to_port  (all required)
     type: copper | crossover | serial | fiber | coaxial | phone
+    CABLE MUST MATCH THE PORT TYPE (the program rejects impossible links):
+      copper/crossover → copper ports only (FastEthernet*, Ethernet*, hub "Port N")
+      serial           → serial ports only (Serial*, eSerial/eSmartSerial)
+      fiber            → optical ports only (eFiber* — see the Router-PT note)
+      coaxial          → coaxial ports only (Coaxial*)
+      phone            → modem port only
+    IMPORTANT: Router-PT's FastEthernet4/0 and FastEthernet5/0 are OPTICAL
+    (fiber) ports. Use type="fiber" for them, or the build fails.
+    If a task needs WIC-1ENET-style Ethernet (Eth0/x/0), use a real router
+    model (1841) + <modules><module model="WIC-1ENET" slot="1"/></modules>,
+    NOT Router-PT.
 
 ===============================================================================
 4. RULES (do not break these)
@@ -163,6 +181,13 @@ Root element: <network>. Two children: <devices> and <links>.
 • Hub ports are named "Port 0", "Port 1", … — NEVER "FastEthernet0".
 • Between two same-kind active devices with no switch in the middle,
   use type="crossover".
+• Cable type MUST match the port type: copper/crossover only on copper
+  ports, serial only on serial, fiber only on optical, coaxial only on
+  coaxial. The program REJECTS impossible cables (e.g. copper into an
+  optical port — the file would not open in Packet Tracer).
+• Never link the same port twice (two cables into one port do not exist).
+• Wireless association (WiFi/Cellular) is NOT a <link> — use wifi_ssid;
+  never write <link> to a Wireless*/Cellular* port.
 • For server <services>:
     – DNS records use type="A" (IPv4) or type="CNAME" (alias). For "A"
       records, supply the `ip` attribute; for "CNAME" supply `hostname`.

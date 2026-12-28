@@ -11,8 +11,10 @@ the <PORT> sequence of the underlying real PT template).
 ROUTERS  (type="router")
 ===============================================================================
 
-  model="1841"      Router  — FastEthernet0/0, FastEthernet0/1
-                              (classic for OSPF / RIP / static routing labs)
+  model="1841"      Router  — FastEthernet0/0, FastEthernet0/1 + 2 WIC bays:
+                              <module model="WIC-1ENET" slot="1"/> adds
+                              Ethernet0/1/0 (the real card from the RIP labs);
+                              WIC-2T adds Serial0/x/0..1 (classic 1841 labs)
   model="1941"      Router  — GigabitEthernet0/0, GigabitEthernet0/1
   model="2620XM"    Router  — FastEthernet0/0
   model="2621XM"    Router  — FastEthernet0/0, FastEthernet0/1
@@ -23,10 +25,13 @@ ROUTERS  (type="router")
                               Cellular0, Serial0, Vlan1
   model="Router-PT" Router  — FastEthernet0/0..0/1, Serial2/0, Serial3/0,
                               FastEthernet4/0..5/0   (universal, includes WICs)
+                              ⚠ FastEthernet4/0 and 5/0 are OPTICAL (fiber)
+                              ports — cable type="fiber" only, copper fails.
   model="Router-PT-Empty"   — empty chassis, no modules
 
-★ Default for type="router" is 1841. For modern Gigabit pick 2911. For
-  Serial-heavy WAN setups pick Router-PT.
+★ Default for type="router" is 1841. For modern Gigabit pick 2911.
+  For Serial WAN: 1841/2811 + <module model="WIC-2T"/> (or Router-PT,
+  but remember its FastEthernet4/0-5/0 are OPTICAL — fiber cable only).
 
 ===============================================================================
 SWITCHES  (type="switch")
@@ -80,20 +85,22 @@ HUBS / BRIDGES / REPEATERS / SNIFFERS
   type="hub"        model="Hub-PT"      — Port 0..Port 5  ★
   type="bridge"     model="Bridge-PT"   — Ethernet0, Ethernet1
   type="repeater"   model="Repeater-PT" — Ethernet0, Ethernet1
-  type="sniffer"    model="Sniffer"     — Ethernet0, Ethernet1
+  type="sniffer"    model="Sniffer"     — Port 0, Port 1
 
 ===============================================================================
 MODEMS / CLOUDS / WAN
 ===============================================================================
 
-  type="cloud"  model="Cloud-PT"        — Modem0..1, Ethernet0..3, Coaxial0, Serial0
+  type="cloud"  model="Cloud-PT"        — Serial0..3, Modem0..1, Ethernet0,
+                                          Coaxial0  (порядок сверен с реальным сейвом)
                 model="Cloud-PT-Empty"  — empty
   type="modem"  model="DSL-Modem-PT"    — Modem0, Ethernet1   ★
                 model="Cable-Modem-PT"  — Coaxial0, Ethernet1
   type="voip"   model="Home-VoIP-PT"    — Modem0, Ethernet1
-  model="Cell-Tower"               — Coaxial0, Air
+  model="Cell-Tower"               — Coaxial0 + Cellular0 (air; беспроводная ассоциация без <link>)
   model="CoAxialSplitter-PT"       — Coaxial0..2
-  model="Central-Office-Server"    — Modem0, Coaxial0..2, FastEthernet0..3
+  model="Central-Office-Server"    — Backbone (Ethernet), Coaxial0/0..0/5
+     (порты сверены с реальными сейвами saves/6.2/Cellular/*.pkt)
 
 ===============================================================================
 CABLE TYPES  (for <link type="...">)

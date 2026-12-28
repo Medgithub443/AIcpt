@@ -103,6 +103,8 @@ def normalize_iface_name(s: str, dtype: str) -> str:
 
     # для end-host (pc/laptop/server/printer) Fa без слешей → FastEthernet0
     if not rest:
+        if canonical == "Vlan":
+            return "Vlan1"
         if dtype in ("pc", "laptop", "server", "printer", "tv"):
             if canonical == "FastEthernet":
                 return "FastEthernet0"
@@ -283,12 +285,15 @@ def _decide_link_type(t1: str, t2: str, port1: str, port2: str) -> str:
     # serial если хотя бы один порт Serial
     if port1.startswith("Serial") or port2.startswith("Serial"):
         return "serial"
-    # crossover между двумя одинаковыми «активными» (router/switch без посредника)
     routers = {"router", "firewall"}
     pcs = {"pc", "laptop", "server", "printer"}
+    switches = {"switch"}
     if t1 in routers and t2 in routers:
         return "crossover"
     if t1 in pcs and t2 in pcs:
+        return "crossover"
+    # switch↔switch в PT — crossover (2 одинаковых активных устройства)
+    if t1 in switches and t2 in switches:
         return "crossover"
     return "copper"
 
@@ -372,14 +377,16 @@ def _detect_columns(header: str) -> dict[str, int]:
         cl = c.lower()
         # порядок важен: «тип устройства» содержит оба ключа,
         # поэтому проверяем «тип/type» РАНЬШЕ, чем «устройство/device».
+        # «Подсеть»/«Subnet» — это маска, а не сеть: маска проверяется
+        # РАНЬШЕ сети, иначе «подсеть» (содержит «сет») затопит колонку network.
         if "тип" in cl or cl == "type" or cl.startswith("device type") or cl == "kind":
             cols["type"] = i
-        elif "сет" in cl or "network" in cl or "subnet" in cl or "диапаз" in cl:
-            cols["network"] = i
+        elif "маск" in cl or "mask" in cl or "подсет" in cl or "subnet" in cl:
+            cols["mask"] = i
         elif "интерф" in cl or "interface" in cl or "порт" in cl or "port" in cl:
             cols["iface"] = i
-        elif "маск" in cl or "mask" in cl:
-            cols["mask"] = i
+        elif "сет" in cl or "network" in cl or "диапаз" in cl:
+            cols["network"] = i
         elif "шлюз" in cl or "gateway" in cl:
             cols["gateway"] = i
         elif cl == "ip" or "ip-адрес" in cl or "ip адрес" in cl or "ip address" in cl or "адрес" in cl:

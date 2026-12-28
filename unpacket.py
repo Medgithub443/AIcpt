@@ -25,6 +25,12 @@ def main():
         help="Path to the output XML file. Defaults to <input_file>.xml",
         default=None
     )
+    parser.add_argument(
+        "-r", "--raw",
+        action="store_true",
+        help="Write decrypted XML bytes as-is (no pretty-printing) — byte-exact round-trip",
+        default=False
+    )
 
     args = parser.parse_args()
 
@@ -60,6 +66,19 @@ def main():
         sys.exit(1)
 
     print("[*] Parsing XML...")
+    if args.raw:
+        # byte-exact: расшифрованные байты пишутся как есть, без ET.indent
+        print(f"[*] Writing raw decrypted data to '{output_path}'...")
+        try:
+            data = xml_data if isinstance(xml_data, bytes) else xml_data.encode("utf-8")
+            with open(output_path, "wb") as f:
+                f.write(data)
+        except IOError as e:
+            print(f"[-] Error writing file: {e}")
+            sys.exit(1)
+        print("[+] Success! Decryption complete (raw).")
+        return
+
     try:
         root = ET.fromstring(xml_data)
         tree = ET.ElementTree(root)

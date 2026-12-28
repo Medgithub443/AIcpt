@@ -25,13 +25,27 @@ Attributes:
   x, y    (optional): logical-canvas coordinates. Default: 200×150 grid
                       starting at (100, 100).
   gateway (optional): default gateway for end-hosts.
+  dns     (optional): DNS server IP for end-hosts (written to PORT_DNS + DNS_CLIENT).
+  wifi_ssid (optional): for wireless end-devices — SSID to associate (no <link> needed).
 
 Children:
   <interface> ... </interface>          — 0..N
   <vlans> <vlan .../> ... </vlans>      — 0..1 (switches only)
   <config> <line>…</line> ... </config> — 0..1 running-config (router/switch)
   <services> ... </services>            — 0..1 (servers only)
-  <modules> ... </modules>              — 0..1 (declarative; not yet applied)
+  <modules> ... </modules>              — 0..1: physical cards.
+     a) Swap first removable slot of a host:
+        <module model="wifi"/> or "cellular"/"3g"/"4g"/"lte" or full PT name
+        (PT-LAPTOP-NM-1W / PT-LAPTOP-NM-3G/4G / PT-HOST-NM-...). After swap the
+        first port is named Wireless0 (wifi) or Cellular0 (cellular); reference
+        it in <interface name="...">. Wireless/cellular association with AP/
+        Cell Tower is done WITHOUT <link> — use wifi_ssid.
+     b) Insert a WIC card into a router's empty slot (1841 etc.):
+        <module model="WIC-1ENET" slot="1"/> → adds port Ethernet0/1/0
+        <module model="WIC-2T" slot="0"/>     → adds Serial0/0/0, Serial0/0/1
+        <module model="HWIC-2T" slot="1"/>    → adds Serial0/1/0, Serial0/1/1
+        slot="0"=left bay, slot="1"=right bay, default first empty.
+        Names = REAL PT naming: Ethernet0/{slot}/0, Serial0/{slot}/{k}.
 
 -------------------------------------------------------------------------------
 A.2 <interface>
@@ -102,6 +116,15 @@ Attributes:
   type                (optional) — copper (default) | crossover | serial |
                                    fiber | coaxial | phone
                        crossover — copper cross-over (router↔router etc.)
+   CABLE↔PORT COMPATIBILITY (the builder REJECTS impossible links):
+     copper/crossover → copper ports only (FastEthernet*, Ethernet*, hub "Port N")
+     serial           → serial ports only (eSerial/eSmartSerial)
+     fiber            → optical ports only (eFiber*)
+     coaxial          → coaxial ports only (Coaxial*)
+     phone            → modem port only
+   NOTE: Router-PT FastEthernet4/0 and FastEthernet5/0 are OPTICAL (fiber)
+   ports — use type="fiber" for them. For WIC-1ENET-style Ethernet (Eth0/x/0)
+   use 1841 + <modules><module model="WIC-1ENET" slot="1"/></modules>.
 
 ===============================================================================
 B. FULL CISCO PT XML STRUCTURE  (FYI — the program builds it for you)

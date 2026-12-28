@@ -92,17 +92,21 @@ _MODELS: dict[str, dict] = {
     "Hub-PT":           {"file": "Hub-PT.xml",          "ports": _hub_ports(6),                 "kind": "hub",    "oui": "000D.BD"},
     "Bridge-PT":        {"file": "Bridge-PT.xml",       "ports": ["Ethernet0", "Ethernet1"],    "kind": "bridge", "oui": "0090.21"},
     "Repeater-PT":      {"file": "Repeater-PT.xml",     "ports": ["Ethernet0", "Ethernet1"],    "kind": "repeater", "oui": "00B0.C2"},
-    "Sniffer":          {"file": "Sniffer.xml",         "ports": ["Ethernet0", "Ethernet1"],    "kind": "sniffer","oui": "00B1.C2"},
+    "Sniffer":          {"file": "Sniffer.xml",         "ports": ["Port 0", "Port 1"],         "kind": "sniffer","oui": "00B1.C2"},
 
     # ---- модемы / облака / тв ------------------------------------------------
-    "Cloud-PT":         {"file": "Cloud-PT.xml",        "ports": [f"Modem{i}" for i in range(2)] + [f"Ethernet{i}" for i in range(4)] + ["Coaxial0", "Serial0"], "kind": "cloud", "oui": "0090.A2"},
+    # Порядок и состав сверены с шаблоном и реальным сейвом eigrp_fr_no_broadcast.pkt:
+    # 4 × PT-CLOUD-NM-1S (Serial0..3), 2 × 1AM (Modem0..1), 1CE (Ethernet0), 1CX (Coaxial0)
+    "Cloud-PT":         {"file": "Cloud-PT.xml",        "ports": [f"Serial{i}" for i in range(4)] + ["Modem0", "Modem1", "Ethernet0", "Coaxial0"], "kind": "cloud", "oui": "0090.A2"},
     "Cloud-PT-Empty":   {"file": "Cloud-PT-Empty.xml",  "ports": [],                                                                     "kind": "cloud", "oui": "0090.A3"},
     "DSL-Modem-PT":     {"file": "DSL-Modem-PT.xml",    "ports": ["Modem0", "Ethernet1"],       "kind": "modem",  "oui": "0090.A4"},
     "Cable-Modem-PT":   {"file": "Cable-Modem-PT.xml",  "ports": ["Coaxial0", "Ethernet1"],     "kind": "modem",  "oui": "0090.A5"},
     "Home-VoIP-PT":     {"file": "Home-VoIP-PT.xml",    "ports": ["Modem0", "Ethernet1"],       "kind": "voip",   "oui": "0090.A6"},
-    "Cell-Tower":       {"file": "Cell-Tower.xml",      "ports": ["Coaxial0", "Air"],           "kind": "cell",   "oui": "0090.B0"},
+    # Реальные имена портов подтверждены расшифровкой saves/6.2/Cellular/*.pkt:
+    #   Ethernet-порт CO-сервера в линках зовётся "Backbone", коаксиалы — Coaxial0/0..0/5.
+    "Cell-Tower":       {"file": "Cell-Tower.xml",      "ports": ["Coaxial0", "Cellular0"],     "kind": "cell",   "oui": "0090.B0"},
     "CoAxialSplitter-PT":{"file": "CoAxialSplitter-PT.xml","ports": ["Coaxial0", "Coaxial1", "Coaxial2"], "kind": "splitter", "oui": "0090.B1"},
-    "Central-Office-Server":{"file": "Central-Office-Server.xml","ports": ["Modem0"] + [f"Coaxial{i}" for i in range(3)] + _fa(0, 4),    "kind": "co_server", "oui": "0090.B2"},
+    "Central-Office-Server":{"file": "Central-Office-Server.xml","ports": ["Backbone"] + [f"Coaxial0/{i}" for i in range(6)], "kind": "co_server", "oui": "0090.B2"},
     "TV-PT":            {"file": "TV-PT.xml",           "ports": ["Coaxial0"],                  "kind": "host",   "oui": "0090.C0"},
     "Analog-Phone-PT":  {"file": "Analog-Phone-PT.xml", "ports": ["Modem0"],                    "kind": "host",   "oui": "0090.C1"},
 }
@@ -225,7 +229,7 @@ def parse_simplified(text: str) -> tuple[list[dict], list[dict]]:
 
     devices: list[dict] = []
     devices_node = root.find("devices")
-    for idx, d in enumerate(list(devices_node or [])):
+    for idx, d in enumerate(list(devices_node) if devices_node is not None else []):
         if d.tag.lower() != "device":
             continue
         name = d.get("name") or f"Device{idx}"
@@ -273,11 +277,13 @@ def parse_simplified(text: str) -> tuple[list[dict], list[dict]]:
             "interfaces": interfaces, "vlans": vlans,
             "config_lines": cfg_lines, "gateway": gateway,
             "services": services, "modules": modules,
+            "dns": d.get("dns"),
+            "ssid": d.get("wifi_ssid") or d.get("ssid"),
         })
 
     links: list[dict] = []
     links_node = root.find("links")
-    for link in list(links_node or []):
+    for link in list(links_node) if links_node is not None else []:
         if link.tag.lower() != "link":
             continue
         links.append({
@@ -372,6 +378,19 @@ def _apply_interface(port: ET.Element, mac: str, iface: dict | None) -> None:
     if iface.get("mac"):
         _set_text(port.find("MACADDRESS"), iface["mac"])
         _set_text(port.find("BIA"), iface["mac"])
+
+    # Шлюз и DNS уровня порта: PT хранит их именно в PORT_GATEWAY/PORT_DNS
+    # (подтверждено реальными сейвами, напр. saves/6.2/HTML/*.pkt).
+    if iface.get("gateway"):
+        gw_el = port.find("PORT_GATEWAY")
+        if gw_el is None:
+            gw_el = ET.SubElement(port, "PORT_GATEWAY")
+        gw_el.text = str(iface["gateway"])
+    if iface.get("dns"):
+        dns_el = port.find("PORT_DNS")
+        if dns_el is None:
+            dns_el = ET.SubElement(port, "PORT_DNS")
+        dns_el.text = str(iface["dns"])
 
 
 def _replace_config(engine: ET.Element, tag: str, lines: list[str]) -> None:
@@ -478,7 +497,7 @@ def _apply_server_services(engine: ET.Element, services: dict, port_name: str) -
                     ET.SubElement(p, "DOMAIN_NAME").text = pool.get("domain", "")
                     ET.SubElement(p, "DHCP_POOL_LEASES")
                 ET.SubElement(dhcp_srv, "DHCP_RESERVATIONS")
-                ET.SubElement(dhcp_srv, "AUTOCONFIG")
+                # NOTE: <AUTOCONFIG> в реальных файлах PT 6.2 отсутствует — не добавляем
 
     if services.get("dns"):
         dns_block = engine.find("DNS_SERVER")
@@ -582,7 +601,233 @@ def _running_config_for_switch(dev: dict, port_names: list[str]) -> list[str]:
 # =============================================================================
 
 
-def build_device(dev: dict, device_idx: int, log: Log = _noop) -> ET.Element:
+# Спецификация порта при смене модуля (данные из реальных сейвов PT 6.2):
+#   PT-LAPTOP-NM-1W      → PORT TYPE=eHostWirelessG, BANDWIDTH=54000,
+#                          FULLDUPLEX=false, CLOCKRATE=0   (saves/Wireless/*.pkt)
+#   PT-*-NM-3G/4G         → PORT TYPE="" (пусто), BANDWIDTH=54000,
+#                          FULLDUPLEX=true, CLOCKRATE=2000000 (Cellular/*.pkt)
+_MODULE_PORT_SPEC: dict[str, tuple[str, str, str, str]] = {
+    # суффикс модели: (PORT TYPE, bandwidth, fullduplex, clockrate)
+    "1W":     ("eHostWirelessG", "54000", "false", "0"),
+    "1W-A":   ("eHostWirelessG", "54000", "false", "0"),
+    "3G/4G":  ("",               "54000", "true",  "2000000"),
+    "3G":     ("",               "54000", "true",  "2000000"),
+}
+
+# Полное имя модуля по МОДЕЛИ устройства: (wifi, cellular).
+# Важно: Laptop-PT в реестре имеет kind="host", поэтому семейство
+# определяется по модели, а не по kind (иначе ноут получит PT-HOST-NM-*).
+_MODULE_FAMILY_BY_MODEL: dict[str, tuple[str | None, str | None]] = {
+    "PC-PT":               ("PT-HOST-NM-1W",            "PT-HOST-NM-3G/4G"),
+    "Server-PT":           ("PT-HOST-NM-1W",            "PT-HOST-NM-3G/4G"),
+    "WiredEndDevice-PT":   ("PT-WIREDENDDEVICE-NM-1W",  None),
+    "Laptop-PT":           ("PT-LAPTOP-NM-1W",          "PT-LAPTOP-NM-3G/4G"),
+    "TabletPC-PT":         ("PT-TABLETPC-NM-1W",        "PT-TABLETPC-NM-3G"),
+    "SMARTPHONE-PT":       ("PT-PDA-NM-1W",             "PT-PDA-NM-3G/4G"),
+    "WirelessEndDevice-PT": ("PT-WIRELESSENDDEVICE-NM-1W", None),
+}
+# запасной вариант по kind (если модели нет в таблице выше)
+_MODULE_FAMILY = {
+    "host":    ("PT-HOST-NM-1W",   "PT-HOST-NM-3G/4G"),
+    "server":  ("PT-HOST-NM-1W",   "PT-HOST-NM-3G/4G"),
+    "laptop":  ("PT-LAPTOP-NM-1W", "PT-LAPTOP-NM-3G/4G"),
+    "pda":     ("PT-PDA-NM-1W",   "PT-PDA-NM-3G/4G"),
+}
+
+# -----------------------------------------------------------------------------
+# WIC-карты: вставка в пустой слот eInterfaceCard маршрутизатора (1841 и др.).
+# Структуры и имена портов — из реальных сейвов PT 6.2:
+#   WIC-1ENET  (saves/Router/Ipv6Ip Tunneling/IsatapPcClient.pkt):
+#              1 × eCopperEthernet, BANDWIDTH=10000, CLOCKRATEFLAG=false,
+#              порт называется Ethernet0/{слот}/0 (RUNNINGCONFIG: interface Ethernet0/0/0);
+#   WIC-2T     (saves/Router/ASA/asa_acl_nat.pkt):
+#              2 × eSmartSerial, BANDWIDTH=1544, CLOCKRATEFLAG=true,
+#              порты Serial0/{слот}/0 и Serial0/{слот}/1;
+#   HWIC-2T    (saves/6.2/Enhanced Features/ospf/*.pkt): аналогично WIC-2T.
+# -----------------------------------------------------------------------------
+_WIC_CARDS: dict[str, dict] = {
+    "WIC-1ENET": {"port_type": "eCopperEthernet", "bandwidth": "10000",
+                   "fullduplex": "true", "clock": "2000000", "cflag": "false",
+                   "prefix": "Ethernet", "n_ports": 1},
+    "WIC-2T":    {"port_type": "eSmartSerial", "bandwidth": "1544",
+                   "fullduplex": "true", "clock": "2000000", "cflag": "true",
+                   "prefix": "Serial", "n_ports": 2},
+    "HWIC-2T":   {"port_type": "eSmartSerial", "bandwidth": "1544",
+                   "fullduplex": "true", "clock": "2000000", "cflag": "true",
+                   "prefix": "Serial", "n_ports": 2},
+}
+_WIC_ALIASES = {
+    "wic1enet": "WIC-1ENET", "1enet": "WIC-1ENET", "enet": "WIC-1ENET",
+    "wic2t": "WIC-2T", "2t": "WIC-2T", "wic2serial": "WIC-2T",
+    "hwic2t": "HWIC-2T", "hwic2serial": "HWIC-2T",
+}
+
+# Имя порта первого слота после смены модуля (для <interface name="...">).
+_MODULE_PORT_NAME = {"1W": "Wireless0", "1W-A": "Wireless0", "3G": "Cellular0", "3G/4G": "Cellular0"}
+
+_MODULE_ALIASES = {
+    "wifi": "wireless", "wi-fi": "wireless", "802.11": "wireless",
+    "cellular": "cellular", "lte": "cellular", "wimax": "cellular",
+    "3g": "cellular", "3g/4g": "cellular", "4g": "cellular", "модем": "cellular",
+}
+
+
+def _resolve_module_model(requested: str, model_name: str, kind: str) -> str | None:
+    """Имя модуля из упрощённого XML → полное PT-имя (или None).
+
+    Семейство определяется по МОДЕЛИ устройства (Laptop-PT → PT-LAPTOP-NM-*),
+    с fallback на kind, — т.к. у Laptop-PT в реестре kind="host".
+    """
+    r = (requested or "").strip()
+    if not r:
+        return None
+    rl = r.lower()
+    alias = _MODULE_ALIASES.get(rl)
+    fam = _MODULE_FAMILY_BY_MODEL.get(model_name) or _MODULE_FAMILY.get(kind)
+    if alias and fam:
+        want_wifi = (alias == "wireless")
+        full = fam[0] if want_wifi else fam[1]
+        if full is None:
+            return None
+        return full
+    if r.upper().startswith("PT-"):        # уже полное имя вида PT-LAPTOP-NM-1W
+        return r
+    ru = r.strip().upper()
+    if ru in _WIC_CARDS:                    # WIC-1ENET / WIC-2T / HWIC-2T
+        return ru
+    return None
+
+
+def _insert_wic(engine: ET.Element, card_name: str, slot_idx: int | None,
+                dev_name: str, log: Log = _noop) -> list[str]:
+    """Вставляет WIC-карту в пустой слот eInterfaceCard маршрутизатора.
+
+    Порт создаётся копией существующего порта устройства (структура 1-в-1 с
+    шаблоном) с параметрами реальной карты из сейвов PT 6.2. Возвращает список
+    имён новых портов (порядок = порядок обхода PORT при загрузке).
+    """
+    card = _WIC_CARDS[card_name]
+    module = engine.find("MODULE")
+    if module is None:
+        log(f"    [warn] {dev_name}: в шаблоне нет MODULE — WIC не вставить")
+        return []
+    slots = [s for s in module.iter("SLOT")
+             if (s.findtext("TYPE") or "") == "eInterfaceCard"]
+    empty = [s for s in slots if s.find("MODULE") is None]
+    if not empty:
+        log(f"    [warn] {dev_name}: нет пустого слота eInterfaceCard — "
+            f"WIC {card_name} не вставить")
+        return []
+    target = None
+    if slot_idx is not None and 0 <= slot_idx < len(slots) and slots[slot_idx].find("MODULE") is None:
+        target = slots[slot_idx]
+    if target is None:
+        target = empty[0]
+    slot_pos = slots.index(target)
+
+    tmpl_port = _find_all_ports(engine)[0]      # готовый порт устройства
+    mod = ET.SubElement(target, "MODULE")
+    ET.SubElement(mod, "TYPE").text = "eInterfaceCard"
+    ET.SubElement(mod, "MODEL").text = card_name
+    names: list[str] = []
+    for k in range(card["n_ports"]):
+        port = copy.deepcopy(tmpl_port)
+        _set_text(port.find("TYPE"), card["port_type"])
+        _set_text(port.find("BANDWIDTH"), card["bandwidth"])
+        _set_text(port.find("FULLDUPLEX"), card["fullduplex"])
+        _set_text(port.find("CLOCKRATE"), card["clock"])
+        crf = port.find("CLOCKRATEFLAG")
+        if crf is not None:
+            crf.text = card["cflag"]
+        for tag in ("IP", "SUBNET", "PORT_GATEWAY", "PORT_DNS"):
+            el = port.find(tag)
+            if el is not None:
+                el.text = ""
+        mod.append(port)
+        names.append(f"{card['prefix']}0/{slot_pos}/{k}")
+    log(f"    [module] {dev_name}: WIC {card_name} в слот {slot_pos}, "
+        f"порты: {', '.join(names)}")
+    return names
+
+
+def _apply_modules(engine: ET.Element, dev: dict, info: dict,
+                    model_name: str = "", log: Log = _noop) -> tuple[str, list[str]] | None:
+    """Применяет <modules> из simplified XML.
+
+    Два режима:
+      'swap' — смена модуля в первом съёмном слоте (wifi → PT-*-NM-1W,
+               cellular → PT-*-NM-3G/4G): имя ЗАМЕНЯЕТ port_names[0];
+      'wic'  — вставка WIC-карты (WIC-1ENET, WIC-2T, HWIC-2T) в пустой слот
+               eInterfaceCard: новые имена ДОБАВЛЯЮТСЯ в начало port_names
+               (в реальных 1841 порты слотов идут перед фиксированными).
+    Возвращает (mode, [имена портов]) или None.
+    """
+    requested = dev.get("modules") or []
+    if not requested:
+        return None
+    mod_req = requested[0].get("model") or requested[0].get("name") or ""
+    new_model = _resolve_module_model(mod_req, model_name, info["kind"])
+    if new_model is None:
+        log(f"    [warn] {dev['name']}: модуль '{mod_req}' не распознан "
+            f"(доступны: wifi/wireless, cellular/lte/3g/4g, WIC-1ENET/WIC-2T/HWIC-2T "
+            f"или полное имя PT-*-NM-*)")
+        return None
+
+    if new_model in _WIC_CARDS:
+        slot_req = requested[0].get("slot")
+        slot_idx: int | None = None
+        if slot_req is not None and str(slot_req).strip() != "":
+            try:
+                slot_idx = int(slot_req)
+            except (TypeError, ValueError):
+                log(f"    [warn] {dev['name']}: slot='{slot_req}' не число — "
+                    f"берём первый пустой слот")
+        names = _insert_wic(engine, new_model, slot_idx, dev["name"], log=log)
+        if not names:
+            return None
+        return ("wic", names)
+
+    module = engine.find("MODULE/SLOT/MODULE")
+    if module is None:
+        log(f"    [warn] {dev['name']}: в шаблоне нет съёмного слота — модуль не вставить")
+        return None
+
+    _set_text(module.find("MODEL"), new_model)
+    port = module.find("PORT")
+    suffix = None
+    for key in ("3G/4G", "3G", "1W-A", "1W"):
+        if new_model.upper().endswith(key.upper()):
+            suffix = key
+            break
+    spec = _MODULE_PORT_SPEC.get(suffix or "")
+    if port is not None and spec:
+        ptype, bw, fdup, clock = spec
+        _set_text(port.find("TYPE"), ptype)
+        _set_text(port.find("BANDWIDTH"), bw)
+        _set_text(port.find("FULLDUPLEX"), fdup)
+        _set_text(port.find("CLOCKRATE"), clock)
+        crf = port.find("CLOCKRATEFLAG")
+        if crf is not None:
+            crf.text = "false"
+        _set_text(port.find("CHANNEL"), "0")
+    port_name = _MODULE_PORT_NAME.get(suffix or "")
+    log(f"    [module] {dev['name']}: {mod_req} → {new_model}"
+        + (f" (порт {port_name})" if port_name else ""))
+    return ("swap", [port_name or ""])
+
+
+def _set_wireless_ssid(engine: ET.Element, ssid: str) -> None:
+    """SSID беспроводного клиента: WIRELESS_COMMON + все WIRELESS_PROFILE."""
+    common = engine.find("WIRELESS_CLIENT/WIRELESS_COMMON")
+    if common is not None:
+        _set_text(common.find("SSID"), ssid)
+    for holder in ("WIRELESS_CLIENT/PROFILES", "WIRELESS_CLIENT/CURRENT_PROFILE"):
+        for prof in engine.findall(holder + "/WIRELESS_PROFILE"):
+            _set_text(prof.find("SSID"), ssid)
+
+
+def build_device(dev: dict, device_idx: int, log: Log = _noop,
+                  port_types: dict[str, str] | None = None) -> ET.Element:
     model_name, info = resolve_model(dev["type"], dev.get("model"))
     template = _load_template(info["file"])
     node = copy.deepcopy(template)
@@ -606,14 +851,41 @@ def build_device(dev: dict, device_idx: int, log: Log = _noop) -> ET.Element:
     if serial_el is not None:
         serial_el.text = _gen_serial(info["kind"], device_idx + 1)
 
+    port_names = list(info["ports"])
+
+    # --- модули: смена первого съёмного (WiFi/3G) или вставка WIC-карты ---
+    if dev.get("modules"):
+        applied = _apply_modules(engine, dev, info, model_name=model_name, log=log)
+        if applied:
+            mode, extra = applied
+            if mode == "swap" and extra and extra[0]:
+                port_names[0] = extra[0]
+            elif mode == "wic" and extra:
+                # порты WIC-слотов идут в XML ПЕРЕД фиксированными — как у 1841
+                port_names = extra + port_names
+
     ports = _find_all_ports(engine)
-    port_names = info["ports"]
+    # карта «имя порта → TYPE» для валидации линков (см. build_full_xml)
+    if port_types is not None:
+        for nm, p in zip(port_names, ports):
+            if nm:
+                port_types[nm] = p.findtext("TYPE") or ""
     iface_map = {i["name"]: i for i in dev["interfaces"]}
 
     for pi, port in enumerate(ports):
         mac = _gen_mac(info["oui"], device_idx + 1, pi + 1)
         pname = port_names[pi] if pi < len(port_names) else None
-        iface = iface_map.get(pname) if pname else None
+        iface = dict(iface_map.get(pname)) if (pname and pname in iface_map) else None
+        if iface is not None:
+            # шлюз и DNS устройства наследуются интерфейсом без собственных
+            # gateway/dns — PT хранит их именно в PORT_GATEWAY/PORT_DNS
+            if not iface.get("gateway") and dev.get("gateway"):
+                iface["gateway"] = dev["gateway"]
+            if not iface.get("dns") and dev.get("dns"):
+                iface["dns"] = dev["dns"]
+        elif pi == 0 and (dev.get("gateway") or dev.get("dns")):
+            # шлюз/DNS задан на устройстве без <interface> — пишем в первый порт
+            iface = {"gateway": dev.get("gateway") or "", "dns": dev.get("dns") or ""}
         _apply_interface(port, mac, iface)
 
     if dev.get("gateway"):
@@ -621,6 +893,19 @@ def build_device(dev: dict, device_idx: int, log: Log = _noop) -> ET.Element:
         if gw is None:
             gw = ET.SubElement(engine, "GATEWAY")
         gw.text = dev["gateway"]
+
+    # DNS-клиент устройства: PT хранит адрес сервера в DNS_CLIENT/SERVER_IP
+    if dev.get("dns"):
+        dns_client = engine.find("DNS_CLIENT")
+        if dns_client is None:
+            dns_client = ET.SubElement(engine, "DNS_CLIENT")
+            ET.SubElement(dns_client, "SERVER_IP")
+            ET.SubElement(dns_client, "SERVER_IPV6")
+        _set_text(dns_client.find("SERVER_IP"), str(dev["dns"]))
+
+    # SSID для беспроводных клиентов (WiFi-ассоциация без LINK-элемента)
+    if dev.get("ssid"):
+        _set_wireless_ssid(engine, str(dev["ssid"]))
 
     if engine.find("RUNNINGCONFIG") is not None:
         if dev["config_lines"]:
@@ -644,8 +929,8 @@ def build_device(dev: dict, device_idx: int, log: Log = _noop) -> ET.Element:
         _apply_server_services(engine, dev["services"], port_for_dhcp)
 
     if dev.get("modules"):
-        log(f"    [warn] модули указаны для {dev['name']}: "
-            f"физическая вставка не реализована, используй модель с готовыми WIC.")
+        # модули уже применены выше через _apply_modules
+        pass
 
     _update_workspace(node, dev["x"], dev["y"], dev["name"])
     return node
@@ -656,32 +941,53 @@ def build_device(dev: dict, device_idx: int, log: Log = _noop) -> ET.Element:
 # =============================================================================
 
 _LINK_TYPE = {
+    # simplified-тип → (внешний TYPE, внутренний TYPE; None = внутреннего нет,
+    # как в реальных eCoaxial-линках) — формат сверен с расшифрованными сейвами
     "copper":    ("eCopper", "eStraightThrough"),
     "crossover": ("eCopper", "eCrossOver"),
     "serial":    ("eSerial", "eStraightThrough"),
     "fiber":     ("eFiber",  "eStraightThrough"),
-    "coaxial":   ("eCoaxial","eStraightThrough"),
+    "coaxial":   ("eCoaxial", None),
     "phone":     ("ePhone",  "eStraightThrough"),
 }
 
 
-def build_link(link: dict, name_to_index: dict[str, int]) -> ET.Element:
+def build_link(link: dict, name_to_index: dict[str, int],
+               dce_side: tuple[str, str] | None = None) -> ET.Element:
+    """Собирает <LINK> в формате реальных файлов PT 6.2:
+    LENGTH, FROM/TO + PORT, кэши *_MEM_ADDR, для serial — DCEDEV/DCEPORT,
+    для коаксиала GEO_VIEW_COLOR без внутреннего TYPE."""
     outer, inner = _LINK_TYPE.get(link["type"], _LINK_TYPE["copper"])
     if link["from"] not in name_to_index:
         raise ValueError(f"LINK: неизвестное устройство from='{link['from']}'")
     if link["to"] not in name_to_index:
         raise ValueError(f"LINK: неизвестное устройство to='{link['to']}'")
+    i_from = name_to_index[link["from"]]
+    i_to = name_to_index[link["to"]]
+    is_coax = (outer == "eCoaxial")
 
     n = ET.Element("LINK")
     ET.SubElement(n, "TYPE").text = outer
     cable = ET.SubElement(n, "CABLE")
-    ET.SubElement(cable, "LENGTH").text = "1.0"
-    ET.SubElement(cable, "FROM").text = str(name_to_index[link["from"]])
+    ET.SubElement(cable, "LENGTH").text = "1" if not is_coax else "1.0"
+    ET.SubElement(cable, "FROM").text = str(i_from)
     ET.SubElement(cable, "PORT").text = link["from_port"] or ""
-    ET.SubElement(cable, "TO").text = str(name_to_index[link["to"]])
+    ET.SubElement(cable, "TO").text = str(i_to)
     ET.SubElement(cable, "PORT").text = link["to_port"] or ""
-    ET.SubElement(cable, "GEO_VIEW_COLOR").text = "#000000"
-    ET.SubElement(cable, "TYPE").text = inner
+    # Кэши адресов времени выполнения — PT пересчитывает их при загрузке,
+    # но реальные файлы всегда их содержат (все 21 проверенных линка).
+    ET.SubElement(cable, "FROM_DEVICE_MEM_ADDR").text = str(344100000 + i_from * 8192)
+    ET.SubElement(cable, "TO_DEVICE_MEM_ADDR").text = str(344200000 + i_to * 8192)
+    ET.SubElement(cable, "FROM_PORT_MEM_ADDR").text = str(344700000 + i_from * 512)
+    ET.SubElement(cable, "TO_PORT_MEM_ADDR").text = str(344710000 + i_to * 512)
+    if outer == "eSerial" and dce_side:
+        dce_dev, dce_port = dce_side
+        ET.SubElement(cable, "DCEDEV").text = str(name_to_index.get(dce_dev, i_from))
+        ET.SubElement(cable, "DCEPORT").text = dce_port or ""
+    if is_coax:
+        ET.SubElement(cable, "GEO_VIEW_COLOR").text = "#000000"
+    if inner:
+        ET.SubElement(cable, "TYPE").text = inner
     return n
 
 
@@ -735,17 +1041,110 @@ def build_full_xml(white_xml_text: str, simplified_xml_text: str, log: Log = _no
             raise ValueError(f"Дублирующееся имя устройства: {dev['name']}")
         name_to_index[dev["name"]] = idx
 
+    port_types_by_name: dict[str, dict[str, str]] = {}
+
     for idx, dev in enumerate(devices):
-        node = build_device(dev, idx, log=log)
+        ptypes: dict[str, str] = {}
+        node = build_device(dev, idx, log=log, port_types=ptypes)
+        port_types_by_name[dev["name"]] = ptypes
         devices_node.append(node)
         log(f"    + {dev['name']} ({dev['type']}, "
             f"{dev.get('model') or _TYPE_DEFAULT.get(dev['type'].lower(), 'PC-PT')})")
 
+    devs_by_name = {d["name"]: d for d in devices}
+
+    # ------------------------------------------------------------------
+    # Валидация линков: порт должен существовать, кабель — подходить к порту.
+    # Правила выведены из реальных сейвов: в PT НЕТ ни одного медного кабеля
+    # на оптическом порту, serial — только в serial, коаксиал — в коаксиал.
+    # ------------------------------------------------------------------
+    _CABLE_PORT_OK: dict[str, set[str]] = {
+        "eCopper":  {"eCopperFastEthernet", "eCopperGigabitEthernet", "eCopperEthernet"},
+        "eFiber":   {"eFiberFastEthernet", "eFiberGigabitEthernet"},
+        "eSerial":  {"eSerial", "eSmartSerial"},
+        "eCoaxial": {"eCopperCoaxial"},
+        "ePhone":   {"eModem"},
+    }
+    _CABLE_HINT = {
+        "eCopper": "Для оптических портов (eFiberFastEthernet — например, "
+                   "Router-PT FastEthernet4/0, 5/0) используйте type=\"fiber\".",
+        "eFiber":  "Оптоволокно подключается только к оптическим портам (eFiber*).",
+        "eSerial": "Serial-кабель — только в serial-порты (eSerial/eSmartSerial).",
+        "eCoaxial": "Коаксиал — только в коаксиальные порты (eCopperCoaxial).",
+        "ePhone":  "Телефонный кабель — только в modem-порт (eModem).",
+    }
+    _WIRELESS_PORT_PREFIXES = ("Wireless", "Air", "Cellular", "Bluetooth")
+    used_ports: dict[tuple[str, str], str] = {}
+
     for link in links:
-        n = build_link(link, name_to_index)
+        ltype = (link.get("type") or "copper").lower()
+        fn = link.get("from_port") or ""
+        tn = link.get("to_port") or ""
+        from_map = port_types_by_name.get(link["from"], {})
+        to_map = port_types_by_name.get(link["to"], {})
+
+        # беспроводные линки в PT XML не существуют: WiFi/Cellular/Air-
+        # ассоциация делается через WIRELESS_CLIENT/SSID без <LINK>.
+        if fn.startswith(_WIRELESS_PORT_PREFIXES) or tn.startswith(_WIRELESS_PORT_PREFIXES):
+            log(f"    [warn] {link['from']}:{fn} — беспроводный порт: "
+                f"в PT XML линков к нему не существует (ассоциация через SSID); "
+                f"линк всё равно создан, PT может его игнорировать/показать ошибку")
+        else:
+            # порт должен существовать на устройстве
+            if fn not in from_map:
+                raise ValueError(
+                    f"LINK {link['from']}:{fn} → {link['to']}:{tn}: на устройстве "
+                    f"'{link['from']}' нет порта '{fn}'. "
+                    f"Разрешённые: {', '.join(from_map)}")
+            if tn not in to_map:
+                raise ValueError(
+                    f"LINK {link['from']}:{fn} → {link['to']}:{tn}: на устройстве "
+                    f"'{link['to']}' нет порта '{tn}'. "
+                    f"Разрешённые: {', '.join(to_map)}")
+
+            # кабель должен быть совместим с типом обоих портов
+            outer, _inner = _LINK_TYPE.get(ltype, _LINK_TYPE["copper"])
+            ok_types = _CABLE_PORT_OK.get(outer, set())
+            ftype, ttype = from_map[fn], to_map[tn]
+            if ok_types and (ftype not in ok_types or ttype not in ok_types):
+                # однозначный авто-фикс: оба порта оптические → кабель fiber
+                if outer == "eCopper" and ftype.startswith("eFiber") and ttype.startswith("eFiber"):
+                    log(f"    [warn] {link['from']}:{fn} ↔ {link['to']}:{tn}: оба порта "
+                        f"оптические ({ftype}) — кабель заменён copper → fiber")
+                    link["type"] = ltype = "fiber"
+                else:
+                    raise ValueError(
+                        f"LINK {link['from']}:{fn} ({ftype}) ↔ {link['to']}:{tn} ({ttype}): "
+                        f"кабель '{outer}' несовместим с портом. {_CABLE_HINT.get(outer, '')}")
+
+            # в один порт нельзя вставить два кабеля
+            for owner, pname in ((link["from"], fn), (link["to"], tn)):
+                key = (owner, pname)
+                if key in used_ports:
+                    raise ValueError(
+                        f"Порт {owner}:{pname} уже занят линком «{used_ports[key]}» — "
+                        f"в PT в порт нельзя вставить два кабеля")
+                used_ports[key] = f"{link['from']}:{fn} ↔ {link['to']}:{tn}"
+
+        # DCE-сторона serial-линка = та, у чьего интерфейса задан clockrate
+        dce_side = None
+        if ltype == "serial":
+            for dev_name, port_name in ((link["from"], link.get("from_port")),
+                                        (link["to"], link.get("to_port"))):
+                for iface in devs_by_name.get(dev_name, {}).get("interfaces", []):
+                    if iface.get("name") == port_name and iface.get("clockrate"):
+                        dce_side = (dev_name, port_name)
+                        break
+                if dce_side:
+                    break
+            if dce_side is None:
+                dce_side = (link["from"], link.get("from_port") or "")
+
+        n = build_link(link, name_to_index, dce_side=dce_side)
         links_node.append(n)
         log(f"    + {link['from']}:{link['from_port']} "
-            f"<-{link['type']}-> {link['to']}:{link['to_port']}")
+            f"<-{link['type']}-> {link['to']}:{link['to_port']}"
+            + (f"  [DCE: {dce_side[0]}:{dce_side[1]}]" if dce_side else ""))
 
     _indent(root)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")

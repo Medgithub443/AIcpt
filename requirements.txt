@@ -1,0 +1,10 @@
+# Core (GUI + prompt + build)
+PyQt5>=5.15
+pypdf>=3.0
+python-docx>=1.1
+
+# Optional: auto topology recognition (tab 1, BETA) — uncomment to enable
+# opencv-python>=4.8
+# numpy>=1.24
+# pillow>=10.0
+# pymupdf>=1.23
